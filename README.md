@@ -33,23 +33,19 @@ ha-hermes-conversation/
 ### 1. Install the bridge where Hermes runs
 
 ```bash
-cd bridge
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+bash scripts/setup_bridge.sh          # once, and again after updating the repo
 export HERMES_BRIDGE_TOKEN="change-me-now"
 export HERMES_PROFILE="default"
 # HERMES_BIN defaults to "hermes" on PATH
-python -m uvicorn app:app --host 127.0.0.1 --port 8787
+bash scripts/run_bridge.sh            # runs bridge.app:app from the repo root
 ```
 
-Or use the provided helper:
+For a systemd user service, run `bash scripts/install_systemd_service.sh`; it creates
+`~/.config/hermes-bridge.env` (mode 600) from `examples/bridge.env.example` if missing.
+Keep env files with real tokens outside the repo, or name them `*.env` / `.env.*` (git-ignored).
 
-```bash
-bash scripts/run_bridge.sh
-```
-
-Copy `examples/bridge.env.example` to a real env file and source it before starting the bridge.
+Set `HERMES_TRACE=1` to write per-request debug traces (transcripts and answers, mode 600)
+to `$HERMES_DATA_DIR/conversation_traces.jsonl`. Tracing is off by default.
 
 ### 2. Install the HA integration via HACS
 
@@ -88,8 +84,7 @@ pytest -q
 Run the bridge locally:
 
 ```bash
-cd bridge
-HERMES_BRIDGE_TOKEN=test uvicorn app:app --host 127.0.0.1 --port 8787
+HERMES_BRIDGE_TOKEN=test uvicorn bridge.app:app --host 127.0.0.1 --port 8787
 ```
 
 Health check:

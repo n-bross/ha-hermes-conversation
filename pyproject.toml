@@ -37,14 +37,14 @@ dev = [
 ]
 
 [tool.setuptools]
-py-modules = []
+packages = ["bridge"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = [
+    ".",
     "custom_components",
-    "bridge",
 ]
 
 [tool.ruff]

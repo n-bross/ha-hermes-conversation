@@ -4,9 +4,10 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/ha-hermes-conversation/bridge
+# The repo-root placeholder is replaced by scripts/install_systemd_service.sh; %h is expanded by systemd.
+WorkingDirectory=@REPO_ROOT@
 EnvironmentFile=%h/.config/hermes-bridge.env
-ExecStart=%h/ha-hermes-conversation/bridge/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8787
+ExecStart="@REPO_ROOT@/bridge/.venv/bin/uvicorn" bridge.app:app --host 127.0.0.1 --port 8787
 Restart=on-failure
 RestartSec=5
 
