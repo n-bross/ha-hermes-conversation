@@ -1,6 +1,7 @@
-import pytest
 from fastapi.testclient import TestClient
+
 from bridge.app import app
+
 
 def test_health_endpoint():
     with TestClient(app) as client:

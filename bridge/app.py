@@ -54,11 +54,8 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
-@app.get("/api/info", response_model=InfoResponse)
-async def info(
-    token: Annotated[str, Depends(verify_token)],
-    request: Request,
-) -> InfoResponse:
+@app.get("/api/info", response_model=InfoResponse, dependencies=[Depends(verify_token)])
+async def info(request: Request) -> InfoResponse:
     """Return bridge metadata."""
     config: BridgeConfig = request.app.state.config
     return InfoResponse(
@@ -68,10 +65,9 @@ async def info(
     )
 
 
-@app.post("/api/conversation", response_model=ConversationResponse)
+@app.post("/api/conversation", response_model=ConversationResponse, dependencies=[Depends(verify_token)])
 async def conversation(
     payload: ConversationRequest,
-    token: Annotated[str, Depends(verify_token)],
     router: Annotated[Router, Depends(get_router)],
 ) -> ConversationResponse:
     """Receive HA conversation request and return Hermes response."""
@@ -93,7 +89,7 @@ if __name__ == "__main__":
 
     config = BridgeConfig.from_env()
     uvicorn.run(
-        "app:app",
+        app,
         host=config.host,
         port=config.port,
         log_level="info",

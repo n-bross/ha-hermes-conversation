@@ -1,6 +1,7 @@
-import pytest
 from datetime import datetime, timezone
-from bridge.session_store import SessionStore, ConversationSession
+
+from bridge.session_store import ConversationSession, SessionStore
+
 
 def test_upsert_and_lookup(tmp_path):
     db = tmp_path / "s.sqlite3"

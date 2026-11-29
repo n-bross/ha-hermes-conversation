@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import tempfile
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,21 @@ class HermesTimeoutError(HermesRunnerError):
 
 
 class HermesExecutionError(HermesRunnerError):
-    """Hermes process exited with non-zero."""
+    """Hermes process exited with non-zero.
+
+    Raw subprocess output is kept on attributes, not in the message, because the
+    message ends up in logs and the output can contain conversation content.
+    """
+
+    def __init__(self, returncode: int | None, stderr: str = "") -> None:
+        super().__init__(f"Hermes exited with code {returncode}")
+        self.returncode = returncode
+        self.stderr = stderr
+
+    @property
+    def resume_failed(self) -> bool:
+        """Whether the failure looks like a failed ``--resume``."""
+        return "resume" in self.stderr.lower()
 
 
 @dataclass(frozen=True)
@@ -82,52 +96,76 @@ class HermesRunner:
         self, prompt: str, resume_session_id: str | None = None
     ) -> HermesResult:
         """Run Hermes CLI and parse usage output."""
-        usage_file = Path(tempfile.gettempdir()) / f"hermes_usage_{uuid.uuid4().hex}.json"
-
-        args = self._build_args(prompt, usage_file, resume_session_id)
-        _LOGGER.debug("Running Hermes: %s", " ".join(args))
-
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+        with tempfile.TemporaryDirectory(prefix="hermes_usage_") as tmp_dir:
+            usage_file = Path(tmp_dir) / "usage.json"
+            args = self._build_args(prompt, usage_file, resume_session_id)
+            _LOGGER.debug(
+                "Running Hermes: bin=%s profile=%s resume=%s prompt_chars=%d",
+                self.hermes_bin,
+                self.profile,
+                bool(resume_session_id),
+                len(prompt),
             )
+
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *args,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            except FileNotFoundError as err:
+                raise HermesRunnerError(
+                    f"Hermes binary not found: {self.hermes_bin}"
+                ) from err
+
             try:
                 stdout_bytes, stderr_bytes = await asyncio.wait_for(
                     proc.communicate(), timeout=self.timeout
                 )
-            except asyncio.TimeoutError as err:
-                proc.kill()
-                await proc.wait()
+            except TimeoutError as err:
+                await self._kill(proc)
                 raise HermesTimeoutError(
                     f"Hermes process timed out after {self.timeout}s"
                 ) from err
-        except FileNotFoundError as err:
-            raise HermesRunnerError(
-                f"Hermes binary not found: {self.hermes_bin}"
-            ) from err
+            except asyncio.CancelledError:
+                # Don't leave Hermes running (and executing tools) after the request is gone.
+                await self._kill(proc)
+                raise
+
+            usage = self._read_usage(usage_file)
 
         stdout = stdout_bytes.decode("utf-8", errors="replace")
         stderr = stderr_bytes.decode("utf-8", errors="replace")
 
-        usage: dict[str, Any] = {}
-        if usage_file.exists():
-            try:
-                usage = json.loads(usage_file.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError) as err:
-                _LOGGER.warning("Failed to parse usage file: %s", err)
-
         if proc.returncode != 0:
-            _LOGGER.error(
-                "Hermes exited %d\nstdout: %s\nstderr: %s",
-                proc.returncode,
-                stdout,
-                stderr,
-            )
-            raise HermesExecutionError(
-                f"Hermes exited with code {proc.returncode}: {stderr[:500]}"
-            )
+            _LOGGER.error("Hermes exited with code %s", proc.returncode)
+            _LOGGER.debug("Hermes stderr (truncated): %s", stderr[-500:])
+            raise HermesExecutionError(proc.returncode, stderr)
 
         session_id = usage.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            session_id = None
         return HermesResult(stdout=stdout, session_id=session_id, usage=usage)
+
+    @staticmethod
+    async def _kill(proc: asyncio.subprocess.Process) -> None:
+        """Kill and reap the child, even if we are being cancelled."""
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        await asyncio.shield(proc.wait())
+
+    @staticmethod
+    def _read_usage(usage_file: Path) -> dict[str, Any]:
+        """Parse the optional usage file; unusable metadata never fails a run."""
+        if not usage_file.exists():
+            return {}
+        try:
+            usage = json.loads(usage_file.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as err:
+            _LOGGER.warning("Failed to parse usage file: %s", err)
+            return {}
+        if not isinstance(usage, dict):
+            _LOGGER.warning("Ignoring usage file: expected a JSON object")
+            return {}
+        return usage

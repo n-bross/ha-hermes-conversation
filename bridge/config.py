@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+
+def _positive_float_env(names: tuple[str, ...], default: str) -> float:
+    """Read the first set env var of ``names`` as a finite, positive float."""
+    name, raw = next(((n, os.environ[n]) for n in names if n in os.environ), (names[0], default))
+    try:
+        value = float(raw)
+    except ValueError as err:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from err
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number, got {raw!r}")
+    return value
 
 
 @dataclass(frozen=True)
 class BridgeConfig:
     """Bridge runtime configuration."""
 
-    token: str
     profile: str
     hermes_bin: str
     hermes_provider: str | None
@@ -26,6 +38,7 @@ class BridgeConfig:
     data_dir: Path
     host: str
     port: int
+    trace_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "BridgeConfig":
@@ -34,7 +47,6 @@ class BridgeConfig:
         data_dir.mkdir(parents=True, exist_ok=True)
 
         return cls(
-            token=os.environ.get("HERMES_BRIDGE_TOKEN", ""),
             profile=os.environ.get("HERMES_PROFILE", "default"),
             hermes_bin=os.environ.get("HERMES_BIN", "hermes"),
             hermes_provider=os.environ.get("HERMES_PROVIDER") or None,
@@ -43,12 +55,13 @@ class BridgeConfig:
             ha_url=os.environ.get("HASS_URL") or os.environ.get("HA_URL") or None,
             ha_token=os.environ.get("HASS_TOKEN") or os.environ.get("HA_TOKEN") or None,
             ha_ai_provider=os.environ.get("HASS_AI_PROVIDER") or os.environ.get("HA_AI_PROVIDER") or None,
-            ha_ai_timeout=float(os.environ.get("HASS_AI_TIMEOUT", os.environ.get("HA_AI_TIMEOUT", "12"))),
-            timeout=float(os.environ.get("HERMES_TIMEOUT", "30")),
+            ha_ai_timeout=_positive_float_env(("HASS_AI_TIMEOUT", "HA_AI_TIMEOUT"), "12"),
+            timeout=_positive_float_env(("HERMES_TIMEOUT",), "30"),
             routing_mode=os.environ.get("HERMES_ROUTING_MODE", "hermes_only"),
             data_dir=data_dir,
             host=os.environ.get("HERMES_BRIDGE_HOST", "127.0.0.1"),
             port=int(os.environ.get("HERMES_BRIDGE_PORT", "8787")),
+            trace_enabled=os.environ.get("HERMES_TRACE", "").strip().lower() in {"1", "true", "yes", "on"},
         )
 
     @property
