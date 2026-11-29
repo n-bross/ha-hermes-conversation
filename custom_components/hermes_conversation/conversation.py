@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigEntry
@@ -17,7 +16,6 @@ from .bridge_client import (
     HermesBridgeTimeout,
     HermesBridgeUnavailable,
 )
-from .const import DOMAIN
 from .coordinator import HermesConversationCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,7 +115,7 @@ class HermesConversationEntity(
     ) -> conversation.ConversationResult:
         """Build a conversation result with an error message."""
         response = intent.IntentResponse(language="en")
-        response.async_set_speech(text)
+        response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, text)
         return conversation.ConversationResult(
             conversation_id=conversation_id,
             response=response,

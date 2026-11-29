@@ -5,13 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import httpx
 import voluptuous as vol
-
 from homeassistant import config_entries
-from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.httpx_client import get_async_client
 
 from .bridge_client import (
     HermesBridgeAuthError,
@@ -35,6 +33,8 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+POSITIVE_TIMEOUT = vol.All(int, vol.Range(min=1))
+
 
 class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Hermes Conversation."""
@@ -52,9 +52,12 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             token = user_input[CONF_BRIDGE_TOKEN]
             timeout = user_input[CONF_TIMEOUT]
 
-            client = HermesBridgeClient(bridge_url, token, timeout=timeout)
+            client = HermesBridgeClient(
+                bridge_url, token, timeout=timeout, client=get_async_client(self.hass)
+            )
             try:
-                await client.health_check()
+                # /health is unauthenticated; /api/info also checks the token.
+                await client.info()
             except HermesBridgeAuthError:
                 errors["base"] = "invalid_auth"
             except HermesBridgeTimeout:
@@ -82,7 +85,7 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_BRIDGE_URL, default=DEFAULT_BRIDGE_URL): str,
                 vol.Required(CONF_BRIDGE_TOKEN): str,
                 vol.Required(CONF_HERMES_PROFILE, default=DEFAULT_HERMES_PROFILE): str,
-                vol.Required(CONF_TIMEOUT, default=DEFAULT_TIMEOUT): int,
+                vol.Required(CONF_TIMEOUT, default=DEFAULT_TIMEOUT): POSITIVE_TIMEOUT,
                 vol.Optional(CONF_ROUTING_MODE, default=DEFAULT_ROUTING_MODE): vol.In(
                     ROUTING_MODES
                 ),
@@ -109,7 +112,8 @@ class HermesOptionsFlowHandler(config_entries.OptionsFlow):
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         """Initialize options flow."""
-        self.config_entry = config_entry
+        # Newer HA versions make `config_entry` a read-only property; keep our own copy.
+        self._config_entry = config_entry
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -118,15 +122,15 @@ class HermesOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        data = dict(self.config_entry.data)
-        options = dict(self.config_entry.options)
+        data = dict(self._config_entry.data)
+        options = dict(self._config_entry.options)
 
         schema = vol.Schema(
             {
                 vol.Required(
                     CONF_TIMEOUT,
                     default=options.get(CONF_TIMEOUT, data.get(CONF_TIMEOUT, DEFAULT_TIMEOUT)),
-                ): int,
+                ): POSITIVE_TIMEOUT,
                 vol.Optional(
                     CONF_ROUTING_MODE,
                     default=options.get(
